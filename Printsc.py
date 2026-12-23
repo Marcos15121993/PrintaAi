@@ -8,7 +8,7 @@ r"""
 #
 # DESENVOLVEDOR: Marcos Barros
 # LINGUAGEM:     Python
-# VERSÃO:        1.2.5
+# VERSÃO:        1.2.6
 # DATA:          10/11/2026
 #
 # FUNCIONALIDADES:
@@ -81,7 +81,9 @@ CURSORES = {"nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw",
 SECOES = ("captura", "ferramentas", "aparencia", "acoes")
 FERRAMENTAS = (("caneta", "Pincel", "pincel"), ("linha", "Linha", "linha"),
                ("seta", "Seta", "seta"), ("retangulo", "Retângulo", "retangulo"),
-               ("elipse", "Círculo", "circulo"), ("texto", "Texto", "texto"))
+               ("elipse", "Círculo", "circulo"), ("texto", "Texto", "texto"),
+               ("borrar", "Borrar", "borrar"))
+BLOCO_BORRAO = {2: 8, 4: 14, 8: 22}  # espessura escolhida -> tamanho do bloco do mosaico (px)
 DICA_INICIAL = "Arraste para selecionar a área   •   F  tela inteira   •   J  janela ativa   •   Esc  cancela"
 DICA_EDICAO = "Enter  copia e fecha   •   Ctrl+S  salvar como   •   Ctrl+Z  desfaz   •   Esc  cancela"
 
@@ -284,10 +286,34 @@ def fonte_pil(tam):
     return fonte_
 
 
+def caixa_borrao(a):
+    """Retângulo (x0, y0, x1, y1) inteiro de uma anotação de borrão."""
+    (xa, ya), (xb, yb) = a["pontos"][0], a["pontos"][-1]
+    return (int(round(min(xa, xb))), int(round(min(ya, yb))),
+            int(round(max(xa, xb))), int(round(max(ya, yb))))
+
+
+def pixelar(imagem, caixa, bloco):
+    """Mosaico de uma região da imagem (deixa o texto ilegível)."""
+    reg = imagem.crop(caixa)
+    w, h = reg.size
+    pequena = reg.resize((max(1, -(-w // bloco)), max(1, -(-h // bloco))), Image.BOX)
+    return pequena.resize((pequena.width * bloco, pequena.height * bloco),
+                          Image.NEAREST).crop((0, 0, w, h))
+
+
 def compor(imagem, sel, anotacoes):
     """Recorta a seleção da imagem e desenha as anotações por cima."""
     x0, y0, x1, y1 = [int(round(v)) for v in sel]
     base = imagem.crop((x0, y0, x1, y1)).convert("RGBA")
+    # Borrões ficam por baixo das demais marcações (igual à prévia na tela)
+    for a in anotacoes:
+        if a["tipo"] == "borrar":
+            bx0, by0, bx1, by1 = caixa_borrao(a)
+            if bx1 - bx0 >= 1 and by1 - by0 >= 1:
+                pix = pixelar(imagem, (bx0, by0, bx1, by1), BLOCO_BORRAO.get(a["largura"], 14))
+                base.paste(pix.convert("RGBA"), (bx0 - x0, by0 - y0))
+    anotacoes = [a for a in anotacoes if a["tipo"] != "borrar"]
     if not anotacoes:
         return base.convert("RGB")
 
@@ -561,6 +587,9 @@ def icone_pil(nome, tam, cor):
         C(12, 12, 8.5)
     elif nome == "texto":
         L((5, 7), (5, 4.5), (19, 4.5), (19, 7)); L((12, 4.5), (12, 19.5)); L((9, 19.5), (15, 19.5))
+    elif nome == "borrar":
+        R(4, 4, 20, 20, 2)
+        L((4, 12), (12, 4)); L((4, 20), (20, 4)); L((12, 20), (20, 12))
     elif nome == "desfazer":
         L((8.5, 14), (3.5, 9), (8.5, 4)); L((3.5, 9), (14.5, 9))
         A(14.5, 14.5, 5.5, -90, 90); L((14.5, 20), (10, 20))
@@ -737,7 +766,7 @@ class Superficie:
 # ----------------------------------------------------------------------------
 class Overlay(tk.Toplevel):
     PW = 268  # largura do painel (unidades lógicas)
-    CONTEUDO = {"captura": 143, "ferramentas": 118, "aparencia": 70, "acoes": 118}
+    CONTEUDO = {"captura": 143, "ferramentas": 180, "aparencia": 70, "acoes": 118}
 
     def __init__(self, master, imagem, origem, ao_concluir, janela_ativa=None, inicial=None):
         super().__init__(master)
@@ -928,7 +957,7 @@ class Overlay(tk.Toplevel):
         c.tag_lower(bg, tid)
 
     def reordenar(self):
-        for tag in ("ann", "borda", "alca", "rotulo", "dica", "painel", "popup", "tooltip"):
+        for tag in ("borrao", "ann", "borda", "alca", "rotulo", "dica", "painel", "popup", "tooltip"):
             self.canvas.tag_raise(tag)
 
     # --- seleção ----------------------------------------------------------
@@ -976,7 +1005,7 @@ class Overlay(tk.Toplevel):
         self.anotacoes = []
         self.refeitos = []
         self.anot_visiveis = True
-        self.canvas.delete("brilho", "borda", "alca", "rotulo", "ann")
+        self.canvas.delete("brilho", "borda", "alca", "rotulo", "ann", "borrao")
         self.ocultar_painel()
         self.sel = None
         self.editando = False
@@ -1182,6 +1211,8 @@ class Overlay(tk.Toplevel):
                 for i in a["ids"]:
                     self.canvas.delete(i)
                 return
+        if a["tipo"] == "borrar":
+            self.desenhar(a)  # redesenha sem o contorno tracejado
         self.anotacoes.append(a)
         self.refeitos = []
         self.atualizar_painel()
@@ -1222,6 +1253,17 @@ class Overlay(tk.Toplevel):
             ids.append(c.create_text(pts[0][0], pts[0][1], text=a["texto"], anchor="nw",
                                      fill=cor, font=(FONTE_UI, -a["tamanho"], "bold"),
                                      tags="ann"))
+        elif tipo == "borrar":
+            bx0, by0, bx1, by1 = caixa_borrao(a)
+            estado = "normal" if self.anot_visiveis else "hidden"
+            if bx1 - bx0 >= 1 and by1 - by0 >= 1:
+                a["_tk"] = ImageTk.PhotoImage(
+                    pixelar(self.imagem, (bx0, by0, bx1, by1), BLOCO_BORRAO.get(w, 14)))
+                ids.append(c.create_image(bx0, by0, anchor="nw", image=a["_tk"],
+                                          tags="borrao", state=estado))
+            if a is self.atual:  # contorno só enquanto arrasta
+                ids.append(c.create_rectangle(bx0, by0, bx1, by1, outline="#ffffff",
+                                              dash=(4, 3), tags="borrao"))
         a["ids"] = ids
         self.reordenar()
 
@@ -1251,7 +1293,9 @@ class Overlay(tk.Toplevel):
 
     def alternar_anotacoes(self):
         self.anot_visiveis = not self.anot_visiveis
-        self.canvas.itemconfigure("ann", state="normal" if self.anot_visiveis else "hidden")
+        estado = "normal" if self.anot_visiveis else "hidden"
+        self.canvas.itemconfigure("ann", state=estado)
+        self.canvas.itemconfigure("borrao", state=estado)
         self.atualizar_painel()
 
     # --- texto --------------------------------------------------------------
@@ -1639,7 +1683,8 @@ class Overlay(tk.Toplevel):
         ui.ic(bx + bw - px(14), oy + px(15), "chevron_baixo", px(14), T["texto2"], G)
 
         y2 = oy + px(40)
-        ui.tx(ox + px(2), y2 + px(15), "Espessura", 13, T["texto2"], G, anchor="w")
+        ui.tx(ox + px(2), y2 + px(15), "Intensidade" if self.ferramenta == "borrar" else "Espessura",
+              13, T["texto2"], G, anchor="w")
         sw = px(126)
         opcoes = []
         for v, esp in ((2, 2), (4, 4), (8, 7)):
@@ -2198,7 +2243,7 @@ CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # --- instalação (usado pelo instalador e pelo "--desinstalar") -----------------
 NOME_APP = "PrintaAí"
 EXE_APP = "PrintaAi.exe"
-VERSAO_APP = "1.2.5"
+VERSAO_APP = "1.2.6"
 AUTOR = "Marcos Barros"
 CHAVE_DESINSTALAR = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintaAi"
 
