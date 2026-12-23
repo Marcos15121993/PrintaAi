@@ -8,7 +8,7 @@ r"""
 #
 # DESENVOLVEDOR: Marcos Barros
 # LINGUAGEM:     Python
-# VERSÃO:        1.2.4
+# VERSÃO:        1.2.5
 # DATA:          10/11/2026
 #
 # FUNCIONALIDADES:
@@ -118,7 +118,7 @@ def caminho_config():
 
 def carregar_config():
     padrao = {"pasta": pasta_inicial(), "formato": "png", "cor": CORES[0], "largura": 4,
-              "ferramenta": "caneta", "recolhidos": [], "imgbb_chave": ""}
+              "ferramenta": "caneta", "recolhidos": [], "imgbb_chave": "", "compacto": False}
     try:
         with open(caminho_config(), encoding="utf-8") as f:
             dados = json.load(f)
@@ -771,6 +771,7 @@ class Overlay(tk.Toplevel):
         self.painel_rect = None
         self.painel_pos = None   # posição escolhida pelo usuário ao arrastar o painel
         self.arraste_painel = None
+        self.tooltip_alvo = None
         self.mon_painel = (0, 0, self.w, self.h)
         self.ancoras = {}
         self.popup = None
@@ -927,7 +928,7 @@ class Overlay(tk.Toplevel):
         c.tag_lower(bg, tid)
 
     def reordenar(self):
-        for tag in ("ann", "borda", "alca", "rotulo", "dica", "painel", "popup"):
+        for tag in ("ann", "borda", "alca", "rotulo", "dica", "painel", "popup", "tooltip"):
             self.canvas.tag_raise(tag)
 
     # --- seleção ----------------------------------------------------------
@@ -1043,6 +1044,7 @@ class Overlay(tk.Toplevel):
         if self.modo and self.modo != "ui":
             return
         a = self.ui.mover(e.x, e.y)
+        self.mostrar_tooltip(a)
         if a is not None:
             if a["acao"] and a["ok"]:
                 cur = "hand2"
@@ -1069,6 +1071,7 @@ class Overlay(tk.Toplevel):
                 # Clique numa área livre do painel: começa a arrastá-lo
                 self.ui.pressionado = None
                 self.fechar_popup()
+                self.mostrar_tooltip(None)
                 self.modo = "mover_painel"
                 self.arraste_painel = (e.x, e.y, self.painel_rect[0], self.painel_rect[1])
                 return
@@ -1360,6 +1363,7 @@ class Overlay(tk.Toplevel):
 
     def ocultar_painel(self):
         self.fechar_popup()
+        self.mostrar_tooltip(None)
         self.ui.limpar("painel")
         self.painel_visivel = False
 
@@ -1373,6 +1377,10 @@ class Overlay(tk.Toplevel):
         ui, c, G = self.ui, self.canvas, "painel"
         ui.limpar(G)
         self.ancoras = {}
+        self.mostrar_tooltip(None)
+        if CONFIG.get("compacto"):
+            self._desenhar_compacto()
+            return
         rec = self.recolhidos | self.auto_rec
         PAD, CP = 12, 8
         IW = self.PW - 2 * PAD
@@ -1457,6 +1465,127 @@ class Overlay(tk.Toplevel):
                                               r=px(8), fundo=None, hover=T["btn"])
             ui.ic(X(PAD + 16), Y(y + 16), "engrenagem", px(19), T["texto2"], G)
             ui.tx(X(PAD + 34), Y(y + 16), "Configurações", 13, T["texto2"], G, anchor="w")
+
+    def _desenhar_compacto(self):
+        """Layout compacto: uma barra fina só com ícones (o nome aparece ao passar o mouse)."""
+        ui, c, G = self.ui, self.canvas, "painel"
+        B, GAP, PAD, SEP, GRIP = 30, 2, 5, 9, 12  # unidades lógicas
+        itens = [("grip",)]
+        for nome, rotulo, icone in FERRAMENTAS:
+            itens.append(("btn", icone, lambda n=nome: self.escolher_ferramenta(n), rotulo,
+                          nome == self.ferramenta, True, None))
+        itens += [("sep",), ("cor",), ("sep",),
+                  ("btn", "desfazer", self.desfazer, "Desfazer (Ctrl+Z)", False,
+                   bool(self.anotacoes) or self.entry is not None, None),
+                  ("btn", "refazer", self.refazer, "Refazer (Ctrl+Y)", False,
+                   bool(self.refeitos), None),
+                  ("sep",),
+                  ("btn", "copiar", self.copiar_e_fechar, "Copiar e fechar (Enter)", "primario",
+                   True, None),
+                  ("btn", "salvar", self.salvar_rapido, "Salvar na pasta", False, True, None),
+                  ("btn", "enviar", self.enviar_link,
+                   "Enviando…" if self.enviando else "Enviar e copiar link (Ctrl+D)", False,
+                   not self.enviando, None),
+                  ("sep",),
+                  ("btn", "engrenagem", lambda: self.alternar_popup("config"), "Configurações",
+                   False, True, "config"),
+                  ("btn", "fechar", self.cancelar, "Fechar (Esc)", False, True, None)]
+        larg = {"grip": GRIP, "sep": SEP, "cor": B, "btn": B}
+        Wl = 2 * PAD + sum(larg[i[0]] for i in itens) + GAP * (len(itens) - 1)
+        Wp, Hp = px(Wl), px(B + 2 * PAD)
+
+        x0, y0, x1, y1 = self.sel
+        l, t, r, b = self.mon_painel
+        m = px(8)
+        if self.painel_pos:
+            bx, by = self.limitar_painel(*self.painel_pos, Wp, Hp)
+        else:
+            bx = max(l + m, min(x1 - Wp, r - Wp - m))
+            if y1 + m + Hp <= b:
+                by = y1 + m
+            elif y0 - m - Hp >= t:
+                by = y0 - m - Hp
+            else:
+                by = y1 - m - Hp
+            bx, by = self.limitar_painel(bx, by, Wp, Hp)
+        self.painel_rect = (bx, by, bx + Wp, by + Hp)
+
+        ui.fundo(bx, by, Wp, Hp, px(10), T["painel"], T["painel_borda"], G, esp=max(1.0, self.s))
+        ui.alvo(self.painel_rect, None, grupo=G)["arrastar"] = True
+
+        x = bx + px(PAD)
+        yb, cy = by + px(PAD), by + Hp // 2
+        for it in itens:
+            tipo = it[0]
+            w = px(larg[tipo])
+            if tipo == "grip":
+                rr = max(1, px(1.3))
+                for gx in (x + w // 2 - px(2.5), x + w // 2 + px(2.5)):
+                    for gy in (cy - px(5), cy, cy + px(5)):
+                        c.create_oval(gx - rr, gy - rr, gx + rr, gy + rr, fill=T["texto2"],
+                                      outline="", tags=(G,))
+            elif tipo == "sep":
+                c.create_line(x + w // 2, cy - px(10), x + w // 2, cy + px(10),
+                              fill=T["painel_borda"], width=max(1, px(1)), tags=(G,))
+            elif tipo == "cor":
+                self.ancoras["cores"] = ui.botao(x, yb, w, px(B), lambda: self.alternar_popup("cores"),
+                                                 G, r=px(7), fundo=None, hover=T["btn_hover"])
+                ui.alvos[-1]["dica"] = "Cor e espessura"
+                d = px(16)
+                ui.fundo(x + (w - d) // 2, cy - d // 2, d, d, d / 2, self.cor, "#4a4e57", G,
+                         esp=max(1.0, self.s))
+            else:
+                _, icone, acao, dica, ativo, ok, chave = it
+                if ativo == "primario":
+                    fundo, hover, borda, cor = T["azul"], T["azul_hover"], None, "#ffffff"
+                elif ativo:
+                    fundo, hover, borda, cor = T["ativo_fundo"], T["ativo_hover"], T["azul"], T["texto"]
+                else:
+                    fundo, hover, borda, cor = None, T["btn_hover"], None, T["texto"]
+                if not ok:
+                    hover, cor = fundo, T["apagado"]
+                rect = ui.botao(x, yb, w, px(B), acao, G, r=px(7), fundo=fundo, hover=hover,
+                                borda=borda, esp=max(1.2, 1.4 * self.s), ok=ok)
+                ui.alvos[-1]["dica"] = dica
+                if chave:
+                    self.ancoras[chave] = rect
+                ui.ic(x + w // 2, cy, icone, px(18), cor, G)
+            x += w + px(GAP)
+
+    def mostrar_tooltip(self, a):
+        """Mostra o nome do botão do layout compacto sob o mouse."""
+        dica = a.get("dica") if a is not None else None
+        if a is self.tooltip_alvo and dica:
+            return
+        self.tooltip_alvo = a if dica else None
+        c = self.canvas
+        c.delete("tooltip")
+        if not dica:
+            return
+        x0, y0, x1, y1 = a["r"]
+        l, t, r, b = self.mon_painel
+        acima = y0 - px(34) >= t
+        ty = y0 - px(8) if acima else y1 + px(8)
+        tid = c.create_text((x0 + x1) // 2, ty, text=dica, fill=T["texto"], font=fonte(11),
+                            anchor="s" if acima else "n", tags="tooltip")
+        bx0, by0, bx1, by1 = c.bbox(tid)
+        ph, pv = px(8), px(4)
+        dx = max(0, l + px(4) - (bx0 - ph)) - max(0, (bx1 + ph) - (r - px(4)))
+        if dx:
+            c.move(tid, dx, 0)
+            bx0, bx1 = bx0 + dx, bx1 + dx
+        bg = self.ui.fundo(bx0 - ph, by0 - pv, bx1 - bx0 + 2 * ph, by1 - by0 + 2 * pv, px(6),
+                           "#1f2128", T["painel_borda"], "tooltip")
+        c.tag_lower(bg, tid)
+        c.tag_raise("tooltip")
+
+    def alternar_compacto(self):
+        CONFIG["compacto"] = not CONFIG.get("compacto")
+        salvar_config()
+        self.painel_pos = None  # cada layout tem sua posição automática
+        self.fechar_popup()
+        self.mostrar_painel(reposicionar=True)
+        self.abrir_popup("config")
 
     def _sec_captura(self, ox, oy, cw):
         ui, G = self.ui, "painel"
@@ -1553,6 +1682,8 @@ class Overlay(tk.Toplevel):
     def escolher_largura(self, v):
         self.largura = v
         self.atualizar_painel()
+        if self.popup == "cores":  # no layout compacto a espessura fica nesse popup
+            self.abrir_popup("cores")
 
     def definir_cor(self, cor):
         self.cor = cor
@@ -1601,6 +1732,12 @@ class Overlay(tk.Toplevel):
         l, t, r, b = self.mon_painel
         m = px(8)
         px0, py0, px1, py1 = self.painel_rect
+        if CONFIG.get("compacto"):
+            # Barra horizontal: o popup abre abaixo (ou acima) dela, alinhado ao botão
+            ax1 = ancora[2] if ancora else px1
+            x = max(l + m, min(ax1 - W, r - W - m))
+            y = py1 + m if py1 + m + H <= b else py0 - m - H
+            return int(x), int(max(t, min(y, b - H)))
         if px0 - m - W >= l:
             x = px0 - m - W
         elif px1 + m + W <= r:
@@ -1620,12 +1757,26 @@ class Overlay(tk.Toplevel):
         ui, G = self.ui, "popup"
         ax0, ay0, ax1, ay1 = self.ancoras.get("cores", self.painel_rect)
         P, sz, gap = px(10), px(26), px(6)
+        compacto = bool(CONFIG.get("compacto"))
         W = 2 * P + 4 * sz + 3 * gap
-        H = 2 * P + 2 * sz + gap + px(8) + px(28)
-        x, y = ax1 - W, ay1 + px(6)
+        H = 2 * P + 2 * sz + gap + px(8) + px(28) + (px(8 + 30) if compacto else 0)
+        if compacto:
+            x = max(self.mon_painel[0], min(ax0, self.mon_painel[2] - W))
+        else:
+            x = ax1 - W
+        y = ay1 + px(6)
         if y + H > self.mon_painel[3]:
             y = ay0 - px(6) - H
         self._fundo_popup(x, y, W, H)
+        if compacto:
+            # Sem a seção Aparência, a espessura vem junto com as cores
+            opcoes = []
+            for v, esp in ((2, 2), (4, 4), (8, 7)):
+                def barra(cx, cy, cor, esp=esp):
+                    th = max(2, px(esp))
+                    ui.fundo(cx - px(11), cy - th // 2, px(22), th, th / 2, cor, None, G)
+                opcoes.append((barra, v == self.largura, lambda v=v: self.escolher_largura(v)))
+            ui.segmentos(x + P, y + H - P - px(30), W - 2 * P, px(30), opcoes, G)
         for i, cor in enumerate(CORES):
             cx = x + P + (i % 4) * (sz + gap)
             cy = y + P + (i // 4) * (sz + gap)
@@ -1678,9 +1829,10 @@ class Overlay(tk.Toplevel):
         ui, G = self.ui, "popup"
         P, W = px(14), px(280)
         H = (2 * P + px(26 + 12 + 16 + 22 + 30 + 14 + 30 + 14 + 16 + 22 + 30 + 14 + 12 + 16)
-             + (px(44) if WINDOWS else 0))
+             + px(44) + (px(44) if WINDOWS else 0))
         x, y = self.posicao_popup(W, H, self.ancoras.get("config"))
-        if y + H > self.ancoras.get("config", (0, 0, 0, y + H))[3]:
+        if (not CONFIG.get("compacto")
+                and y + H > self.ancoras.get("config", (0, 0, 0, y + H))[3]):
             y = max(self.mon_painel[1], self.ancoras.get("config", (0, 0, 0, y + H))[3] - H)
         self._fundo_popup(x, y, W, H)
         yy = y + P
@@ -1734,6 +1886,13 @@ class Overlay(tk.Toplevel):
                  lambda: webbrowser.open(IMGBB_SITE_CHAVE), G, r=px(7),
                  fundo=T["btn"], hover=T["btn_hover"])
         ui.tx(x + P + bw + px(8) + bw // 2, yy + px(15), "Obter chave", 12, T["texto"], G)
+        yy += px(30)
+
+        yy += px(14)
+        ui.botao(x + P - px(6), yy - px(4), W - 2 * P + px(12), px(30), self.alternar_compacto, G,
+                 r=px(7), fundo=None, hover=T["btn"])
+        ui.tx(x + P, yy + px(11), "Layout compacto", 13, T["texto2"], G, anchor="w")
+        ui.interruptor(x + W - P - px(40), yy, bool(CONFIG.get("compacto")), G)
         yy += px(30)
 
         if WINDOWS:
@@ -2039,7 +2198,7 @@ CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # --- instalação (usado pelo instalador e pelo "--desinstalar") -----------------
 NOME_APP = "PrintaAí"
 EXE_APP = "PrintaAi.exe"
-VERSAO_APP = "1.2.4"
+VERSAO_APP = "1.2.5"
 AUTOR = "Marcos Barros"
 CHAVE_DESINSTALAR = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintaAi"
 
