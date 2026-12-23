@@ -2,9 +2,12 @@
 
 Lê VERSAO_APP e AUTOR do Printsc.py, para que a versão fique sempre sincronizada.
 Uso: py gerar_versao.py <pasta_destino>
+     py gerar_versao.py --versao              (só mostra a versão)
+     py gerar_versao.py --site <instalador>   (atualiza nome e tamanho no index.html)
 """
 import ast
 import os
+import re
 import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -42,11 +45,31 @@ VSVersionInfo(
 """
 
 
+def atualizar_site(instalador):
+    """Troca no index.html o nome do instalador (links e textos) e o tamanho em MB."""
+    caminho = os.path.join(AQUI, "index.html")
+    with open(caminho, encoding="utf-8", newline="") as f:
+        html = f.read()
+    nome = os.path.basename(instalador)
+    mb = round(os.path.getsize(instalador) / (1024 * 1024))
+    novo, n_nome = re.subn(r"Instalar_PrintaAi(?:_[0-9][0-9.]*[0-9])?\.exe", nome, html)
+    novo, n_mb = re.subn(r"(\.exe · )\d+ MB", rf"\g<1>{mb} MB", novo)
+    if not n_nome:
+        print("AVISO: nenhum link do instalador encontrado no index.html")
+    if novo != html:
+        with open(caminho, "w", encoding="utf-8", newline="") as f:
+            f.write(novo)
+    print(f"index.html: {n_nome} referência(s) para {nome}, tamanho {mb} MB")
+
+
 def main():
     c = ler_constantes()
     versao = c["VERSAO_APP"]
     if len(sys.argv) > 1 and sys.argv[1] == "--versao":
         print(versao)  # usado pelo gerar_exe.bat para nomear o instalador
+        return
+    if len(sys.argv) > 2 and sys.argv[1] == "--site":
+        atualizar_site(sys.argv[2])
         return
     destino = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, "build")
     os.makedirs(destino, exist_ok=True)
