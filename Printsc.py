@@ -8,7 +8,7 @@ r"""
 #
 # DESENVOLVEDOR: Marcos Barros
 # LINGUAGEM:     Python
-# VERSÃO:        1.2.3
+# VERSÃO:        1.2.4
 # DATA:          10/11/2026
 #
 # FUNCIONALIDADES:
@@ -769,6 +769,8 @@ class Overlay(tk.Toplevel):
         self.modo_captura = "area"
         self.painel_visivel = False
         self.painel_rect = None
+        self.painel_pos = None   # posição escolhida pelo usuário ao arrastar o painel
+        self.arraste_painel = None
         self.mon_painel = (0, 0, self.w, self.h)
         self.ancoras = {}
         self.popup = None
@@ -1042,7 +1044,10 @@ class Overlay(tk.Toplevel):
             return
         a = self.ui.mover(e.x, e.y)
         if a is not None:
-            cur = "hand2" if (a["acao"] and a["ok"]) else "arrow"
+            if a["acao"] and a["ok"]:
+                cur = "hand2"
+            else:
+                cur = "fleur" if a.get("arrastar") else "arrow"
         else:
             cur = "crosshair"
             if self.editando:
@@ -1058,7 +1063,15 @@ class Overlay(tk.Toplevel):
 
     def pressionou(self, e):
         self.confirmar_texto()
-        if self.ui.pressionar(e.x, e.y) is not None:
+        a = self.ui.pressionar(e.x, e.y)
+        if a is not None:
+            if a.get("arrastar") and self.painel_rect:
+                # Clique numa área livre do painel: começa a arrastá-lo
+                self.ui.pressionado = None
+                self.fechar_popup()
+                self.modo = "mover_painel"
+                self.arraste_painel = (e.x, e.y, self.painel_rect[0], self.painel_rect[1])
+                return
             self.modo = "ui"
             return
         self.fechar_popup()
@@ -1081,6 +1094,9 @@ class Overlay(tk.Toplevel):
     def arrastou(self, e):
         if self.modo == "ui":
             return
+        if self.modo == "mover_painel":
+            self.mover_painel(e.x, e.y)
+            return
         if self.modo == "nova_pendente":
             if abs(e.x - self.inicio[0]) + abs(e.y - self.inicio[1]) < 4:
                 return
@@ -1100,6 +1116,11 @@ class Overlay(tk.Toplevel):
 
     def soltou(self, e):
         modo, self.modo = self.modo, None
+        if modo == "mover_painel":
+            self.arraste_painel = None
+            self.atualizar_painel()
+            self.movimento(e)
+            return
         if modo == "ui":
             a = self.ui.pressionado
             if self.popup and a is not None and a["grupo"] != "popup":
@@ -1294,7 +1315,10 @@ class Overlay(tk.Toplevel):
         if not self.editando:
             return
         x0, y0, x1, y1 = self.sel
-        if reposicionar or not self.painel_visivel:
+        if self.painel_pos and self.painel_rect:
+            px0, py0, px1, py1 = self.painel_rect
+            self.mon_painel = self.monitor_img((px0 + px1) / 2, (py0 + py1) / 2)
+        elif reposicionar or not self.painel_visivel:
             self.mon_painel = self.monitor_img((x0 + x1) / 2, (y0 + y1) / 2)
         if not self.auto_calculado:
             # Em telas baixas, recolhe seções até o painel caber
@@ -1310,6 +1334,29 @@ class Overlay(tk.Toplevel):
         self.desenhar_painel()
         self.reordenar()
         self.ui.mover(*self.ultimo_mouse)
+
+    def limitar_painel(self, x, y, w, h):
+        """Mantém o painel inteiro dentro da área capturada."""
+        return (int(max(0, min(x, self.w - w))), int(max(0, min(y, self.h - h))))
+
+    def mover_painel(self, mx, my):
+        """Arrasta o painel junto com o mouse (sem redesenhar tudo)."""
+        if not self.arraste_painel or not self.painel_rect:
+            return
+        sx, sy, bx0, by0 = self.arraste_painel
+        x0, y0, x1, y1 = self.painel_rect
+        nx, ny = self.limitar_painel(bx0 + mx - sx, by0 + my - sy, x1 - x0, y1 - y0)
+        dx, dy = nx - x0, ny - y0
+        if not dx and not dy:
+            return
+        self.canvas.move("painel", dx, dy)
+        for a in self.ui.alvos:
+            if a["grupo"] == "painel":
+                ax0, ay0, ax1, ay1 = a["r"]
+                a["r"] = (ax0 + dx, ay0 + dy, ax1 + dx, ay1 + dy)
+        self.painel_rect = (nx, ny, nx + (x1 - x0), ny + (y1 - y0))
+        self.painel_pos = (nx, ny)
+        self.mon_painel = self.monitor_img(nx + (x1 - x0) / 2, ny + (y1 - y0) / 2)
 
     def ocultar_painel(self):
         self.fechar_popup()
@@ -1335,13 +1382,16 @@ class Overlay(tk.Toplevel):
         x0, y0, x1, y1 = self.sel
         l, t, r, b = self.mon_painel
         m = px(12)
-        if x1 + m + Wp <= r:
-            bx = x1 + m
-        elif x0 - m - Wp >= l:
-            bx = x0 - m - Wp
+        if self.painel_pos:
+            bx, by = self.limitar_painel(*self.painel_pos, Wp, Hp)
         else:
-            bx = max(l, r - Wp - m)
-        by = max(t, min(max(y0, t + m), b - Hp - m))
+            if x1 + m + Wp <= r:
+                bx = x1 + m
+            elif x0 - m - Wp >= l:
+                bx = x0 - m - Wp
+            else:
+                bx = max(l, r - Wp - m)
+            by = max(t, min(max(y0, t + m), b - Hp - m))
         self.painel_rect = (bx, by, bx + Wp, by + Hp)
 
         def X(v):
@@ -1351,7 +1401,7 @@ class Overlay(tk.Toplevel):
             return by + px(v)
 
         ui.fundo(bx, by, Wp, Hp, px(16), T["painel"], T["painel_borda"], G, esp=max(1.0, self.s))
-        ui.alvo(self.painel_rect, None, grupo=G)
+        ui.alvo(self.painel_rect, None, grupo=G)["arrastar"] = True
 
         # Cabeçalho: logo + nome + minimizar/fechar
         y = PAD
@@ -1627,7 +1677,8 @@ class Overlay(tk.Toplevel):
     def _popup_config(self):
         ui, G = self.ui, "popup"
         P, W = px(14), px(280)
-        H = 2 * P + px(26 + 12 + 16 + 22 + 30 + 14 + 30 + 14 + 16 + 22 + 30) + (px(44) if WINDOWS else 0)
+        H = (2 * P + px(26 + 12 + 16 + 22 + 30 + 14 + 30 + 14 + 16 + 22 + 30 + 14 + 12 + 16)
+             + (px(44) if WINDOWS else 0))
         x, y = self.posicao_popup(W, H, self.ancoras.get("config"))
         if y + H > self.ancoras.get("config", (0, 0, 0, y + H))[3]:
             y = max(self.mon_painel[1], self.ancoras.get("config", (0, 0, 0, y + H))[3] - H)
@@ -1691,6 +1742,15 @@ class Overlay(tk.Toplevel):
                      r=px(7), fundo=None, hover=T["btn"])
             ui.tx(x + P, yy + px(11), "Iniciar com o Windows", 13, T["texto2"], G, anchor="w")
             ui.interruptor(x + W - P - px(40), yy, auto_ativo(), G)
+            yy += px(30)
+
+        # Rodapé: versão e autor
+        yy += px(14)
+        self.canvas.create_line(x + P, yy, x + W - P, yy, fill=T["painel_borda"],
+                                width=max(1, px(1)), tags=(G,))
+        yy += px(12)
+        ui.tx(x + W // 2, yy + px(8), f"Versão {VERSAO_APP}   •   Desenvolvido por {AUTOR}",
+              11, T["texto2"], G)
 
     def escolher_pasta(self):
         pasta = self.dialogo(filedialog.askdirectory, title="Pasta do botão Salvar",
@@ -1979,7 +2039,7 @@ CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # --- instalação (usado pelo instalador e pelo "--desinstalar") -----------------
 NOME_APP = "PrintaAí"
 EXE_APP = "PrintaAi.exe"
-VERSAO_APP = "1.2.3"
+VERSAO_APP = "1.2.4"
 AUTOR = "Marcos Barros"
 CHAVE_DESINSTALAR = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintaAi"
 
