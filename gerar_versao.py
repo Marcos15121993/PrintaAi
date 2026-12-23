@@ -43,17 +43,21 @@ VSVersionInfo(
 
 
 def main():
-    destino = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, "build")
-    os.makedirs(destino, exist_ok=True)
     c = ler_constantes()
     versao = c["VERSAO_APP"]
+    if len(sys.argv) > 1 and sys.argv[1] == "--versao":
+        print(versao)  # usado pelo gerar_exe.bat para nomear o instalador
+        return
+    destino = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, "build")
+    os.makedirs(destino, exist_ok=True)
     partes = [int(p) for p in versao.split(".")[:4] if p.isdigit()]
     tupla = tuple((partes + [0, 0, 0, 0])[:4])
     produto = c.get("NOME_APP", "PrintaAí")
     autor = c["AUTOR"]
     arquivos = {
         "versao_app.txt": ("PrintaAi", "PrintaAi.exe", f"{produto} — captura de tela com anotações"),
-        "versao_instalador.txt": ("Instalar_PrintaAi", "Instalar_PrintaAi.exe", f"Instalador do {produto}"),
+        "versao_instalador.txt": (f"Instalar_PrintaAi_{versao}", f"Instalar_PrintaAi_{versao}.exe",
+                                  f"Instalador do {produto}"),
     }
     for nome, (interno, arquivo, descricao) in arquivos.items():
         texto = MODELO.format(tupla=tupla, autor=autor, descricao=descricao, versao=versao,

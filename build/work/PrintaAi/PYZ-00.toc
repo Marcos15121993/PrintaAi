@@ -1,4 +1,4 @@
-('C:\\Print\\build\\work\\PrintaAi\\PYZ-00.pyz',
+('f:\\Meu Drive\\DEV\\PrintaAI\\build\\work\\PrintaAi\\PYZ-00.pyz',
  [('PIL', 'C:\\Python\\Lib\\site-packages\\PIL\\__init__.py', 'PYMODULE'),
   ('PIL.AvifImagePlugin',
    'C:\\Python\\Lib\\site-packages\\PIL\\AvifImagePlugin.py',

@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['C:/Print/Printsc.py'],
+    ['f:/Meu Drive/DEV/PrintaAI/Printsc.py'],
     pathex=[],
     binaries=[],
     datas=[],
@@ -35,6 +35,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    version='C:/Print/build/versao_app.txt',
-    icon=['C:/Print/build/printaai.ico'],
+    version='f:/Meu Drive/DEV/PrintaAI/build/versao_app.txt',
+    icon=['f:/Meu Drive/DEV/PrintaAI/build/printaai.ico'],
 )
